@@ -20,16 +20,17 @@ import android.view.accessibility.AccessibilityEvent;
  * volume keys). Onyx's framework does the conversion whenever Settings.System "switch_key" = 1; this service flips
  * it on window changes. Writing that non-public key needs targetSdk 22 + WRITE_SETTINGS (see manifest).
  * With "swap page buttons" on, PageKeys also sets the swapped page/volume key for the app in front.
+ * In chosen scroll apps the page buttons are taken here and scroll like the navigation ball's buttons (Scroller).
  */
 public class KeyService extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String PREFS = "keys";
     static final String SINGLE = "single", DOUBLE = "double", LONG = "long";
     static final String DEF_SINGLE = "g:1", DEF_DOUBLE = "g:2", DEF_LONG = "g:3";
     static final int LONG_MS = 500, DOUBLE_MS = 300;
-    static final String VOL_APPS = "volApps";
+    static final String VOL_APPS = "volApps", SCROLL_APPS = "scrollApps";
     static final Set<String> DEF_VOL_APPS = new HashSet<>(java.util.Collections.singleton("com.amazon.kindle"));
-    private Set<String> volApps;
-    private boolean swap;
+    private Set<String> volApps, scrollApps = new HashSet<>();
+    private boolean swap, scroll;
     private int switchKey = -1;
     private String frontPkg;
     private final HashMap<String, Boolean> isActivity = new HashMap<>();
@@ -59,14 +60,30 @@ public class KeyService extends AccessibilityService implements SharedPreference
         dbl = prefs.getString(DOUBLE, DEF_DOUBLE);
         lng = prefs.getString(LONG, DEF_LONG);
         volApps = new HashSet<>(prefs.getStringSet(VOL_APPS, DEF_VOL_APPS));
+        scrollApps = new HashSet<>(prefs.getStringSet(SCROLL_APPS, new HashSet<String>()));
         swap = prefs.getBoolean(PageKeys.SWAP, false);
-        PageKeys.apply(this, swap, frontPkg != null && volApps.contains(frontPkg));
+        if (frontPkg != null) applyPageMode(); else PageKeys.apply(this, swap, false);
+    }
+
+    /** Page buttons for the app in front: volume keys, scrolling (handled in onKeyEvent) or page keys. Volume wins if an app is in both lists. */
+    private void applyPageMode() {
+        boolean vol = volApps.contains(frontPkg);
+        scroll = !vol && scrollApps.contains(frontPkg);
+        setSwitchKey(vol ? 1 : 0);
+        // Scrolling reads the untouched page keys, so swap overrides are lifted there and the swap is done in onKeyEvent.
+        PageKeys.apply(this, swap && !scroll, vol);
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences p, String k) { load(); }
 
     @Override protected boolean onKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || e.getScanCode() == 0) return false;
+        int code = e.getKeyCode();
+        if (scroll && e.getScanCode() != 0 && (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_PAGE_UP)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0)
+                Scroller.scroll(this, (code == KeyEvent.KEYCODE_PAGE_DOWN) != swap);
+            return true;
+        }
+        if (code != KeyEvent.KEYCODE_BACK || e.getScanCode() == 0) return false;
         boolean hasLong = !Actions.NONE.equals(lng), hasDouble = !Actions.NONE.equals(dbl);
         // Plain Back with nothing else mapped: leave the key completely alone.
         if (!hasLong && !hasDouble && "g:1".equals(single)) return false;
@@ -109,9 +126,7 @@ public class KeyService extends AccessibilityService implements SharedPreference
         }
         if (act) {
             frontPkg = pkg;
-            boolean vol = volApps.contains(pkg);
-            setSwitchKey(vol ? 1 : 0);
-            if (swap) PageKeys.apply(this, true, vol);
+            applyPageMode();
         }
     }
 

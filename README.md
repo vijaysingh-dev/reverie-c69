@@ -5,6 +5,7 @@ Reverie is a small, no-root companion app for the Onyx BOOX C69 e-reader (BOOX S
 - **Rotates the sleep and power-off images.** Each time you wake the reader, it picks the next image from your `Pictures` folder, the way a Kindle rotates its screensavers. Every image is shown once before any repeats.
 - **Adds Reverie Home.** You choose what the physical button at the bottom middle does on a single press, a double press and a long press (for example Back, Home and Recents).
 - **Turns pages in Kindle with the side buttons.** In the apps you pick, the side page buttons act as volume keys, which is the only thing the Kindle app turns pages with.
+- **Scrolls with the side buttons.** In the apps you pick (a web browser, for example), the side buttons scroll up and down like the navigation ball's scroll buttons.
 - **Swaps the side buttons** when you want to, for example when you hold the reader in your left hand. Needs a one-time grant from a computer.
 
 It uses about 8–10 MB of RAM and does nothing between screen wakes and button presses.
@@ -25,17 +26,17 @@ It uses about 8–10 MB of RAM and does nothing between screen wakes and button 
 
 If you installed Reverie from somewhere other than this repository's **Releases** page, uninstall it first: long-press the Reverie icon → **Uninstall**. Otherwise the install fails with **"App not installed"**, because older copies are signed or built differently.
 
-**Updating from an earlier release** (for example 1.0.0 to 1.0.1): don't uninstall. Install the new APK over it (steps 2 and 3); your settings are kept.
+**Updating from an earlier release** (for example 1.0.1 to 1.0.2): don't uninstall. Install the new APK over it (steps 2 and 3); your settings are kept.
 
 ### 2. Download the APK
 
-On the C69 or on a computer, open the [latest release](https://github.com/vijaysingh-dev/reverie-c69/releases/latest) and download **`Reverie-1.0.1.apk`**.
+On the C69 or on a computer, open the [latest release](https://github.com/vijaysingh-dev/reverie-c69/releases/latest) and download **`Reverie-1.0.2.apk`**.
 
 If you downloaded it on a computer, copy it to the C69 with BooxDrop, a USB cable or any file-transfer app. The `Download` folder is a good place.
 
 ### 3. Install it
 
-1. On the C69, open **Storage** → **Download** and tap **`Reverie-1.0.1.apk`**.
+1. On the C69, open **Storage** → **Download** and tap **`Reverie-1.0.2.apk`**.
    - If the file isn't listed yet, go back and open the folder again; Onyx's file index can take a moment to update.
    - If Android asks to allow installing apps from this source, allow it and go back.
 2. Tap **Install**, then **Open**.
@@ -83,6 +84,9 @@ Open **Reverie** from the Apps screen:
 - **Page Turn Buttons**:
   - **Swap Next and Previous**: switch it on to swap the two side buttons. See [Swapping the side buttons](#swapping-the-side-buttons).
   - **Act as Volume Keys In**: tap it and tick the apps where the side buttons should act as volume keys. Kindle is ticked by default.
+  - **Scroll Up/Down In**: tap it and tick the apps where the side buttons should scroll instead of turning pages: the next-page button scrolls down, the previous-page button scrolls up.
+
+An app can be in only one of the two lists. Apps already in the other list are shown in grey with that list's name; ticking one moves it.
 
 For Kindle, also make sure the Kindle app's own **Turn pages with volume controls** setting is on. It's in the reading settings of an open book (the **Aa** menu; its exact place varies between Kindle versions).
 
@@ -144,7 +148,7 @@ Only the physical button is affected. Back on the navigation ball and in apps wo
 
 ## Swapping the side buttons
 
-With **Page Turn Buttons** → **Swap Next and Previous** on, each side button does what the other one normally does, in every app: the button that turns to the next page goes back instead, and the reverse. In apps chosen under **Act as Volume Keys In** the two volume keys are swapped the same way. Long presses are not swapped.
+With **Page Turn Buttons** → **Swap Next and Previous** on, each side button does what the other one normally does, in every app: the button that turns to the next page goes back instead, and the reverse. In apps chosen under **Act as Volume Keys In** the two volume keys are swapped the same way, and in apps chosen under **Scroll Up/Down In** the scroll directions are. Long presses are not swapped.
 
 The switch is greyed out until you allow it once from a computer with [adb](https://developer.android.com/tools/adb) (USB debugging on):
 
@@ -208,10 +212,16 @@ If **Page Turn Buttons** → **Swap Next and Previous** is on, switch it off fir
 - Onyx's framework (`PhoneWindowHelper.sendKeyEventBySwitch`) converts `PAGE_UP`/`PAGE_DOWN` into `VOLUME_UP`/`VOLUME_DOWN` whenever the system setting `switch_key` is `1`. On this firmware nothing sets it per app; the per-app `usePageKeyAsVolumeKey` flag in Onyx's optimization config is ignored.
 - `KeyService` watches window changes and sets `switch_key` to `1` while a chosen app is in front, and back to `0` otherwise. A normal app cannot send volume key presses to another app, so this is the only no-root route.
 
+### Scrolling with the side buttons
+
+- Onyx's navigation ball (`com.onyx.floatingbutton`, `DefaultScrollProvider`) scrolls by sending a swipe through its accessibility service: on Android 11 a 60 ms flick down the middle of the screen over 15% of the height below the status bar. Reverie sends the same swipe.
+- While a chosen app is in front, `KeyService` takes the hardware `PAGE_UP`/`PAGE_DOWN` presses itself (events with a scan code), so they don't turn pages, and calls `dispatchGesture` once per press. This needs the accessibility capability `canPerformGestures`, which is why Android lists "perform gestures" for Reverie Home.
+- Reverie is built against API 23, which doesn't define `canPerformGestures` (API 24). `key_service.xml` uses a stand-in attribute, and `build.sh` changes its resource ID in the compiled XML.
+
 ### Swapping the side buttons
 
 - Onyx's key handler (`android.onyx.util.KeyboardEntryMap`, in `system_server`) loads its defaults from `keypad.json` in `framework-res`, then applies an override for each key from the global setting named after the key code (`KEYCODE_PAGE_UP`, `KEYCODE_PAGE_DOWN`), as JSON. It reloads on the broadcast `onyx.action.refresh_keymapping`.
-- `PageKeys` writes only `shortPressAction`, so the long-press actions stay. The stock short action `switchByConf` (page key, or volume key when `switch_key` is `1`) becomes an explicit key, so `KeyService` rewrites the pair when you move between a volume-key app and any other app. Writing global settings needs `WRITE_SECURE_SETTINGS`.
+- `PageKeys` writes only `shortPressAction`, so the long-press actions stay. The stock short action `switchByConf` (page key, or volume key when `switch_key` is `1`) becomes an explicit key, so `KeyService` rewrites the pair when you move between a volume-key app and any other app. In scroll apps the overrides are removed and `KeyService` swaps the scroll directions itself. Writing global settings needs `WRITE_SECURE_SETTINGS`.
 
 ### Why the "older Android" warning
 

@@ -13,16 +13,17 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.List;
 
-/** Plain, e-ink friendly Reverie Home screen: bottom-button single / double / long press actions; page buttons: swap, and apps where they act as volume keys. */
+/** Plain, e-ink friendly Reverie Home screen: bottom-button single / double / long press actions; page buttons: swap, and apps where they act as volume keys or scroll. */
 public class SettingsActivity extends Activity {
     private List<String[]> actions;
     private SharedPreferences prefs;
-    private TextView volBtn;
+    private TextView volBtn, scrollBtn;
     private android.widget.Switch swapSw;
     private LinearLayout setup;
 
@@ -74,18 +75,9 @@ public class SettingsActivity extends Activity {
         swapRow.addView(swapSw, new LinearLayout.LayoutParams(-2, -2));
         col.addView(swapRow);
 
-        // Same look as the press rows: bold title, then a spinner-style field that opens the app picker.
-        TextView vt = text("Act as Volume Keys In", 18, true);
-        vt.setPadding(0, dp(24), 0, dp(4));
-        col.addView(vt);
-        volBtn = new TextView(this, null, android.R.attr.spinnerStyle);
-        volBtn.setTextColor(Color.BLACK);
-        volBtn.setTextAppearance(this, android.R.style.TextAppearance_Widget_TextView_SpinnerItem);
-        volBtn.setTextColor(Color.BLACK);
-        volBtn.setPadding(volBtn.getPaddingLeft() + dp(8), volBtn.getPaddingTop(), volBtn.getPaddingRight(), volBtn.getPaddingBottom());
-        volBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickVolApps(); } });
-        col.addView(volBtn, new LinearLayout.LayoutParams(-1, -2));
-        updateVolBtn();
+        volBtn = appsRow(col, "Act as Volume Keys In", KeyService.VOL_APPS);
+        scrollBtn = appsRow(col, "Scroll Up/Down In", KeyService.SCROLL_APPS);
+        updateAppBtns();
 
         Button acc = new Button(this);
         acc.setText("Open Accessibility settings");
@@ -175,38 +167,77 @@ public class SettingsActivity extends Activity {
         col.addView(sp, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private java.util.Set<String> volApps() {
-        return new java.util.HashSet<>(prefs.getStringSet(KeyService.VOL_APPS, KeyService.DEF_VOL_APPS));
+    /** Same look as the press rows: bold title, then a spinner-style field that opens the app picker. */
+    private TextView appsRow(LinearLayout col, String title, final String key) {
+        TextView t = text(title, 18, true);
+        t.setPadding(0, dp(24), 0, dp(4));
+        col.addView(t);
+        TextView f = new TextView(this, null, android.R.attr.spinnerStyle);
+        f.setTextAppearance(this, android.R.style.TextAppearance_Widget_TextView_SpinnerItem);
+        f.setTextColor(Color.BLACK);
+        f.setPadding(f.getPaddingLeft() + dp(8), f.getPaddingTop(), f.getPaddingRight(), f.getPaddingBottom());
+        f.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickApps(key); } });
+        col.addView(f, new LinearLayout.LayoutParams(-1, -2));
+        return f;
     }
 
-    private void updateVolBtn() {
-        java.util.Set<String> sel = volApps();
+    private java.util.Set<String> apps(String key) {
+        return new java.util.HashSet<>(key.equals(KeyService.VOL_APPS)
+                ? prefs.getStringSet(key, KeyService.DEF_VOL_APPS) : prefs.getStringSet(key, new java.util.HashSet<String>()));
+    }
+
+    private void updateAppBtns() {
+        volBtn.setText(appNames(apps(KeyService.VOL_APPS)));
+        scrollBtn.setText(appNames(apps(KeyService.SCROLL_APPS)));
+    }
+
+    private String appNames(java.util.Set<String> sel) {
         StringBuilder sb = new StringBuilder();
         for (String[] a : actions)
             if (a[0].startsWith("app:") && sel.contains(a[0].substring(4)))
                 sb.append(sb.length() == 0 ? "" : ", ").append(a[1].substring(5));
-        volBtn.setText(sb.length() == 0 ? "None" : sb.toString());
+        return sb.length() == 0 ? "None" : sb.toString();
     }
 
-    private void pickVolApps() {
+    /**
+     * Ticks the apps for one page-button mode. An app has one mode: apps of the other list are shown grey with
+     * that mode's name, and ticking one moves it to this list.
+     */
+    private void pickApps(final String key) {
+        final boolean vol = key.equals(KeyService.VOL_APPS);
+        final String otherKey = vol ? KeyService.SCROLL_APPS : KeyService.VOL_APPS;
         final java.util.ArrayList<String> pkgs = new java.util.ArrayList<>();
         java.util.ArrayList<String> names = new java.util.ArrayList<>();
         for (String[] a : actions) if (a[0].startsWith("app:")) { pkgs.add(a[0].substring(4)); names.add(a[1].substring(5)); }
-        final java.util.Set<String> sel = volApps();
-        boolean[] checked = new boolean[pkgs.size()];
-        for (int i = 0; i < checked.length; i++) checked[i] = sel.contains(pkgs.get(i));
+        final java.util.Set<String> sel = apps(key), other = apps(otherKey);
+        final String otherName = vol ? "  (Scroll)" : "  (Volume Keys)";
+        final ListView list = new ListView(this);
+        list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        list.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_multiple_choice, names) {
+            @Override public View getView(int pos, View v, android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, v, parent);
+                boolean grey = other.contains(pkgs.get(pos)) && !list.isItemChecked(pos);
+                t.setText(getItem(pos) + (grey ? otherName : ""));
+                t.setTextColor(grey ? Color.GRAY : Color.BLACK);
+                return t;
+            }
+        });
+        for (int i = 0; i < pkgs.size(); i++) list.setItemChecked(i, sel.contains(pkgs.get(i)));
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                ((ArrayAdapter<?>) list.getAdapter()).notifyDataSetChanged();
+            }
+        });
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Page buttons act as volume keys in")
-            .setMultiChoiceItems(names.toArray(new String[0]), checked,
-                new android.content.DialogInterface.OnMultiChoiceClickListener() {
-                    public void onClick(android.content.DialogInterface d, int i, boolean on) {
-                        if (on) sel.add(pkgs.get(i)); else sel.remove(pkgs.get(i));
-                    }
-                })
+            .setTitle(vol ? "Page buttons act as volume keys in" : "Page buttons scroll up/down in")
+            .setView(list)
             .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() {
                 public void onClick(android.content.DialogInterface d, int w) {
-                    prefs.edit().putStringSet(KeyService.VOL_APPS, sel).apply();
-                    updateVolBtn();
+                    sel.clear();
+                    for (int i = 0; i < pkgs.size(); i++) if (list.isItemChecked(i)) sel.add(pkgs.get(i));
+                    other.removeAll(sel);
+                    prefs.edit().putStringSet(key, sel).putStringSet(otherKey, other).apply();
+                    updateAppBtns();
                 }
             })
             .setNegativeButton("Cancel", null)
